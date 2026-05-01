@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# pre-push hook: block direct pushes to main/master.
+# Installed by: git config core.hooksPath .githooks
+#
+# To bypass in an emergency (not recommended):
+#   git push --no-verify
+
+protected_branch="main|master"
+
+while read local_ref local_sha remote_ref remote_sha; do
+  branch=$(echo "$remote_ref" | sed 's|refs/heads/||')
+  if echo "$branch" | grep -qE "^($protected_branch)$"; then
+    echo ""
+    echo "  ✕ Direct push to '$branch' is blocked."
+    echo "  Create a feature branch and open a Pull Request instead:"
+    echo ""
+    echo "    git checkout -b feat/my-change"
+    echo "    git push -u origin feat/my-change"
+    echo "    gh pr create --fill"
+    echo ""
+    exit 1
+  fi
+done
+
+exit 0
