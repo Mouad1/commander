@@ -3,7 +3,8 @@
  * Inspired by claude-mem's worker pattern:
  * - Each run is an isolated observation record (createTaskRun)
  * - Log lines appended incrementally (appendRunLog) — readable by SSE stream
- * - Calls Anthropic API when key is configured, falls back to simulation
+ * - Routes to real LLM via provider router (Anthropic/OpenAI/Gemini/Ollama)
+ * - Falls back to simulation when no API key is available
  */
 import {
   getEntity,
@@ -12,8 +13,10 @@ import {
   appendRunLog,
   finishTaskRun,
   getSetting,
+  getAllEntities,
 } from './db'
-import type { Task, Agent } from './types'
+import { streamLLM } from './llm'
+import type { Task, Agent, Skill } from './types'
 
 /**
  * Trigger a task execution asynchronously.
@@ -37,7 +40,6 @@ export async function executeTask(taskId: string): Promise<number> {
   runTask(runId, task).catch(err => {
     appendRunLog(runId, `[ERROR] ${err.message}`)
     finishTaskRun(runId, 'error')
-    // Flip task to blocked on unhandled error
     const t = getEntity<Task>('tasks', taskId)
     if (t) upsertEntity('tasks', taskId, { ...t, status: 'blocked', updatedAt: new Date().toISOString() })
   })
@@ -55,27 +57,23 @@ async function runTask(runId: number, task: Task): Promise<void> {
   log(`Priority: ${task.priority} | Mode: ${task.runMode}`)
   if (task.description) log(`Description: ${task.description}`)
 
-  // Resolve agent if assigned
+  // Resolve agent and its installed skills
   let agent: Agent | null = null
   if (task.agentId) {
     agent = getEntity<Agent>('agents', task.agentId)
     if (agent) log(`Agent: ${agent.name} (${agent.model} / ${agent.provider})`)
   }
 
-  const apiKey = getSetting('apiKeyAnthropic')
-  const model  = getSetting('defaultModel') || 'claude-haiku-4-5'
+  // Determine provider + API key
+  const { provider, apiKey, model } = resolveProviderConfig(agent)
 
-  if (!apiKey) {
-    await simulateRun(runId, task, log)
+  if (!apiKey && provider !== 'local') {
+    await simulateRun(runId, task, log, agent)
     return
   }
 
-  // ── Real Anthropic execution ────────────────────────────────────────────────
   try {
-    const Anthropic = (await import('@anthropic-ai/sdk')).default
-    const client = new Anthropic({ apiKey })
-
-    log(`Calling ${model}...`)
+    log(`Calling ${provider}/${model}…`)
 
     const systemPrompt =
       `You are Commander, an AI operations agent executing a task in a project dashboard. ` +
@@ -89,70 +87,117 @@ async function runTask(runId: number, task: Task): Promise<void> {
       agent ? `Assigned agent: ${agent.name} (${agent.model})` : '',
     ].filter(Boolean).join('\n')
 
-    const stream = client.messages.stream({
-      model,
-      max_tokens: 1024,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userMsg }],
-    })
+    // Collect installed skills for this agent as LLM tools
+    const tools = buildSkillTools(agent)
+    if (tools.length > 0) {
+      log(`Tools available: ${tools.map(t => t.name).join(', ')}`)
+    }
 
     let buffer = ''
-    for await (const chunk of stream) {
-      if (
-        chunk.type === 'content_block_delta' &&
-        chunk.delta.type === 'text_delta'
-      ) {
-        buffer += chunk.delta.text
-        // Flush complete lines so SSE delivers them progressively
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          if (line.trim()) log(line.trim())
-        }
+    for await (const chunk of streamLLM({
+      provider,
+      model,
+      apiKey,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userMsg }],
+      maxTokens: parseInt(getSetting('maxTokens') || '1024', 10),
+      temperature: parseFloat(getSetting('temperature') || '0.3'),
+      tools: tools.length > 0 ? tools : undefined,
+    })) {
+      buffer += chunk
+      // Flush complete lines progressively so SSE shows them live
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (line.trim()) log(line.trim())
       }
     }
     if (buffer.trim()) log(buffer.trim())
 
-    const finalMsg = await stream.finalMessage()
-    log(`Done. Tokens used: ${finalMsg.usage.input_tokens}in / ${finalMsg.usage.output_tokens}out`)
-
+    log(`Done (${provider}/${model}).`)
     markTaskDone(task.id)
     finishTaskRun(runId, 'done')
-  } catch (err: any) {
-    log(`API error: ${err.message}`)
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    log(`API error (${provider}): ${msg}`)
     finishTaskRun(runId, 'error')
     const t = getEntity<Task>('tasks', task.id)
     if (t) upsertEntity('tasks', task.id, { ...t, status: 'blocked', updatedAt: new Date().toISOString() })
   }
 }
 
-// ── Simulation mode (no API key) ───────────────────────────────────────────────
+// ── Provider config resolution ────────────────────────────────────────────────
+
+function resolveProviderConfig(agent: Agent | null): {
+  provider: 'anthropic' | 'openai' | 'google' | 'local' | 'custom'
+  apiKey: string
+  model: string
+} {
+  const defaultModel    = getSetting('defaultModel')    || 'claude-haiku-4-5'
+  const defaultProvider = (getSetting('defaultProvider') || 'anthropic') as 'anthropic' | 'openai' | 'google' | 'local'
+
+  const provider = (agent?.provider ?? defaultProvider) as 'anthropic' | 'openai' | 'google' | 'local' | 'custom'
+  const model    = agent?.model ?? defaultModel
+
+  let apiKey = ''
+  switch (provider) {
+    case 'anthropic': apiKey = getSetting('apiKeyAnthropic') || ''; break
+    case 'openai':    apiKey = getSetting('apiKeyOpenai')    || ''; break
+    case 'google':    apiKey = getSetting('apiKeyGoogle')    || ''; break
+    case 'local':     apiKey = ''; break   // Ollama doesn't need a key
+    case 'custom':    apiKey = getSetting('apiKeyCustom')   || ''; break
+  }
+
+  return { provider, apiKey, model }
+}
+
+// ── Skill → LLM tool mapping ──────────────────────────────────────────────────
+
+function buildSkillTools(agent: Agent | null) {
+  if (!agent?.skills?.length) return []
+  const allSkills = getAllEntities<Skill>('skills')
+  return allSkills
+    .filter(s => s.installed && agent.skills.includes(s.id))
+    .map(s => ({
+      name: s.name.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+      description: s.description || s.name,
+      parameters: {
+        type: 'object' as const,
+        properties: {
+          input: { type: 'string', description: 'Input for the skill' },
+        },
+        required: ['input'],
+      },
+    }))
+}
+
+// ── Simulation mode ────────────────────────────────────────────────────────────
 
 async function simulateRun(
   runId: number,
   task: Task,
-  log: (msg: string) => void
+  log: (msg: string) => void,
+  agent: Agent | null,
 ): Promise<void> {
-  log('No API key configured — running in simulation mode')
-  log('Add your Anthropic key in Settings → AI Provider to enable real execution.')
+  const provider = agent?.provider ?? 'anthropic'
+  log(`No API key for provider "${provider}" — running in simulation mode.`)
+  log('Configure your key in Settings → AI Provider to enable real execution.')
   await sleep(400)
   log('Analyzing task requirements...')
   await sleep(600)
   log(`Executing: ${task.description || task.title}`)
   await sleep(500)
-  const steps = [
+  for (const step of [
     'Step 1: Load project context',
     'Step 2: Identify relevant agents and skills',
     'Step 3: Execute task logic',
     'Step 4: Validate results',
-  ]
-  for (const step of steps) {
+  ]) {
     await sleep(300)
     log(step)
   }
   await sleep(400)
   log('Simulation complete. All steps passed.')
-
   markTaskDone(task.id)
   finishTaskRun(runId, 'done', 'Simulated execution complete')
 }
@@ -162,11 +207,7 @@ async function simulateRun(
 function markTaskDone(taskId: string) {
   const t = getEntity<Task>('tasks', taskId)
   if (t) {
-    upsertEntity('tasks', taskId, {
-      ...t,
-      status: 'done',
-      updatedAt: new Date().toISOString(),
-    })
+    upsertEntity('tasks', taskId, { ...t, status: 'done', updatedAt: new Date().toISOString() })
   }
 }
 
