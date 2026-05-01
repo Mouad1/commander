@@ -65,6 +65,7 @@ export default function ProjectsPage() {
   }, [])
   const [filter, setFilter]           = useState<string>('all')
   const [newProject, setNewProject]   = useState({ name: '', description: '', color: '#6366f1' })
+  const [editProject, setEditProject] = useState<{ name: string; description: string; color: string } | null>(null)
 
   const selected = projects.find(p => p.id === selectedId) ?? null
 
@@ -84,9 +85,23 @@ export default function ProjectsPage() {
     setSelectedId(p.id)
   }
   const deleteProject = async (id: string) => {
+    if (!confirm('Delete this project?')) return
     await fetch(`/api/projects/${id}`, { method: 'DELETE' })
     setProjects(projects.filter(p => p.id !== id))
     if (selectedId === id) setSelectedId(null)
+  }
+
+  const saveProjectEdit = async () => {
+    if (!selected || !editProject) return
+    const res = await fetch(`/api/projects/${selected.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editProject),
+    })
+    if (!res.ok) return
+    const updated: Project = await res.json()
+    setProjects(projects.map(p => p.id === updated.id ? updated : p))
+    setEditProject(null)
   }
   const toggleStatus = async (id: string) => {
     const p = projects.find(x => x.id === id)
@@ -519,17 +534,26 @@ export default function ProjectsPage() {
                   <h4 className="text-sm font-semibold text-white">Project Settings</h4>
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Name</label>
-                    <input defaultValue={selected.name} className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+                    <input
+                      value={editProject?.name ?? selected.name}
+                      onChange={e => setEditProject({ ...(editProject ?? { name: selected.name, description: selected.description, color: selected.color }), name: e.target.value })}
+                      className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
                   </div>
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Description</label>
-                    <textarea defaultValue={selected.description} rows={3} className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50 resize-none" />
+                    <textarea
+                      value={editProject?.description ?? selected.description}
+                      onChange={e => setEditProject({ ...(editProject ?? { name: selected.name, description: selected.description, color: selected.color }), description: e.target.value })}
+                      rows={3} className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50 resize-none" />
                   </div>
                   <div>
                     <label className="text-xs text-slate-400 mb-2 block">Color</label>
                     <div className="flex gap-2">
                       {['#6366f1','#22c55e','#f59e0b','#ef4444','#3b82f6','#ec4899'].map(c => (
-                        <button key={c} className={`w-8 h-8 rounded-full border-2 ${selected.color === c ? 'border-white scale-110' : 'border-transparent'}`} style={{ backgroundColor: c }} />
+                        <button key={c}
+                          onClick={() => setEditProject({ ...(editProject ?? { name: selected.name, description: selected.description, color: selected.color }), color: c })}
+                          className={`w-8 h-8 rounded-full border-2 transition-transform ${(editProject?.color ?? selected.color) === c ? 'border-white scale-110' : 'border-transparent'}`}
+                          style={{ backgroundColor: c }} />
                       ))}
                     </div>
                   </div>
@@ -544,7 +568,12 @@ export default function ProjectsPage() {
                       ))}
                     </div>
                   </div>
-                  <button className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm rounded-lg transition-colors">Save Changes</button>
+                  <button
+                    onClick={saveProjectEdit}
+                    disabled={!editProject}
+                    className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                    Save Changes
+                  </button>
                 </div>
                 <div className="bg-surface-1 border border-danger/30 rounded-xl p-5">
                   <h4 className="text-sm font-semibold text-danger mb-3">Danger Zone</h4>

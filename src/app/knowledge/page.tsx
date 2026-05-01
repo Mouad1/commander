@@ -33,6 +33,7 @@ export default function KnowledgePage() {
   const [showCreate, setShowCreate] = useState(false)
   const [filter, setFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
+  const [editingEntry, setEditingEntry] = useState<KnowledgeEntry | null>(null)
   const [newEntry, setNewEntry] = useState({
     title: '', content: '', category: 'concept' as KnowledgeEntry['category'], tags: ''
   })
@@ -70,9 +71,23 @@ export default function KnowledgePage() {
   }
 
   const deleteEntry = async (id: string) => {
+    if (!confirm('Delete this knowledge entry?')) return
     setEntries(entries.filter(e => e.id !== id))
     if (selected === id) setSelected(entries.find(e => e.id !== id)?.id || null)
     await fetch(`/api/knowledge/${id}`, { method: 'DELETE' }).catch(() => {})
+  }
+
+  const saveEdit = async () => {
+    if (!editingEntry) return
+    const res = await fetch(`/api/knowledge/${editingEntry.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingEntry),
+    })
+    if (!res.ok) return
+    const updated: KnowledgeEntry = await res.json()
+    setEntries(entries.map(e => e.id === updated.id ? updated : e))
+    setEditingEntry(null)
   }
 
   const filtered = entries.filter(e => {
@@ -87,6 +102,47 @@ export default function KnowledgePage() {
 
   return (
     <div className="space-y-6">
+      {/* Edit Modal */}
+      {editingEntry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-surface-1 border border-surface-3 rounded-xl p-6 w-full max-w-2xl space-y-4">
+            <h3 className="text-sm font-semibold text-white">Edit Entry</h3>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Title</label>
+                <input value={editingEntry.title} onChange={e => setEditingEntry({...editingEntry, title: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Category</label>
+                <select value={editingEntry.category} onChange={e => setEditingEntry({...editingEntry, category: e.target.value as KnowledgeEntry['category']})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50">
+                  <option value="entity">entity</option>
+                  <option value="concept">concept</option>
+                  <option value="source">source</option>
+                  <option value="synthesis">synthesis</option>
+                  <option value="log">log</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="text-xs text-slate-400 mb-1 block">Tags (comma-separated)</label>
+              <input value={editingEntry.tags.join(', ')}
+                onChange={e => setEditingEntry({...editingEntry, tags: e.target.value.split(',').map(t => t.trim()).filter(Boolean)})}
+                className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+            </div>
+            <div>
+              <label className="text-xs text-slate-400 mb-1 block">Content (Markdown)</label>
+              <textarea value={editingEntry.content} onChange={e => setEditingEntry({...editingEntry, content: e.target.value})} rows={8}
+                className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-accent/50 resize-y" />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={saveEdit} className="flex-1 py-2 bg-accent hover:bg-accent-hover text-white text-sm rounded-lg transition-colors">Save</button>
+              <button onClick={() => setEditingEntry(null)} className="flex-1 py-2 bg-surface-3 text-slate-400 text-sm rounded-lg hover:text-white transition-colors">Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-white">Knowledge Base</h1>
@@ -246,12 +302,20 @@ export default function KnowledgePage() {
                     </span>
                   </div>
                 </div>
-                <button
-                  onClick={() => deleteEntry(selectedEntry.id)}
-                  className="px-2 py-1 text-[10px] bg-danger/10 text-danger rounded hover:bg-danger/20 transition-colors"
-                >
-                  Delete
-                </button>
+              <div className="flex gap-1">
+                  <button
+                    onClick={() => setEditingEntry({...selectedEntry})}
+                    className="px-2 py-1 text-[10px] bg-accent/10 text-accent-hover rounded hover:bg-accent/20 transition-colors"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => deleteEntry(selectedEntry.id)}
+                    className="px-2 py-1 text-[10px] bg-danger/10 text-danger rounded hover:bg-danger/20 transition-colors"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
               <div className="p-6 prose max-h-[550px] overflow-y-auto" dangerouslySetInnerHTML={{ __html: renderMarkdown(selectedEntry.content) }} />
               <div className="p-4 border-t border-surface-3">

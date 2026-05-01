@@ -24,6 +24,7 @@ export default function AgentsPage() {
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null)
+  const [editingAgent, setEditingAgent] = useState<Agent | null>(null)
   const [newAgent, setNewAgent] = useState({
     name: '', description: '', model: 'claude-opus-4', provider: 'anthropic' as Agent['provider']
   })
@@ -67,9 +68,23 @@ export default function AgentsPage() {
   }
 
   const deleteAgent = async (id: string) => {
+    if (!confirm('Delete this agent?')) return
     await fetch(`/api/agents/${id}`, { method: 'DELETE' })
     setAgents(agents.filter(a => a.id !== id))
     if (selectedAgent === id) setSelectedAgent(null)
+  }
+
+  const saveEdit = async () => {
+    if (!editingAgent) return
+    const res = await fetch(`/api/agents/${editingAgent.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingAgent),
+    })
+    if (!res.ok) return
+    const updated: Agent = await res.json()
+    setAgents(agents.map(a => a.id === updated.id ? updated : a))
+    setEditingAgent(null)
   }
 
   const selected = agents.find(a => a.id === selectedAgent)
@@ -222,14 +237,54 @@ export default function AgentsPage() {
 
         {/* Agent Detail Panel */}
         <div className="bg-surface-1 border border-surface-3 rounded-xl p-5 h-fit sticky top-20">
-          {selected ? (
+          {editingAgent ? (
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold text-white mb-2">Edit Agent</h3>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Name</label>
+                <input value={editingAgent.name} onChange={e => setEditingAgent({...editingAgent, name: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Description</label>
+                <input value={editingAgent.description} onChange={e => setEditingAgent({...editingAgent, description: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Provider</label>
+                <select value={editingAgent.provider} onChange={e => setEditingAgent({...editingAgent, provider: e.target.value as Agent['provider']})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50">
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="google">Google</option>
+                  <option value="local">Local</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Model</label>
+                <input value={editingAgent.model} onChange={e => setEditingAgent({...editingAgent, model: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button onClick={saveEdit} className="flex-1 py-2 bg-accent hover:bg-accent-hover text-white text-sm rounded-lg transition-colors">Save</button>
+                <button onClick={() => setEditingAgent(null)} className="flex-1 py-2 bg-surface-3 text-slate-400 text-sm rounded-lg hover:text-white transition-colors">Cancel</button>
+              </div>
+            </div>
+          ) : selected ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-3 mb-4">
-                <span className="text-2xl">{providerIcons[selected.provider]}</span>
-                <div>
-                  <h3 className="text-base font-semibold text-white">{selected.name}</h3>
-                  <p className="text-xs text-slate-500">{selected.provider} · {selected.model}</p>
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl">{providerIcons[selected.provider]}</span>
+                  <div>
+                    <h3 className="text-base font-semibold text-white">{selected.name}</h3>
+                    <p className="text-xs text-slate-500">{selected.provider} · {selected.model}</p>
+                  </div>
                 </div>
+                <button onClick={() => setEditingAgent({...selected})}
+                  className="px-2 py-1 text-[10px] bg-accent/10 text-accent-hover rounded hover:bg-accent/20 transition-colors">
+                  Edit
+                </button>
               </div>
 
               <div>

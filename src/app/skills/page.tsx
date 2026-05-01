@@ -19,6 +19,7 @@ export default function SkillsPage() {
   const [filter, setFilter] = useState<string>('all')
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
+  const [editingSkill, setEditingSkill] = useState<Skill | null>(null)
 
   useEffect(() => {
     fetch('/api/skills').then(r => r.json()).then((data: Skill[]) => {
@@ -39,6 +40,25 @@ export default function SkillsPage() {
     }).catch(() => {})
   }
 
+  const deleteSkill = async (id: string) => {
+    if (!confirm('Delete this skill?')) return
+    setSkills(skills.filter(s => s.id !== id))
+    await fetch(`/api/skills/${id}`, { method: 'DELETE' }).catch(() => {})
+  }
+
+  const saveEdit = async () => {
+    if (!editingSkill) return
+    const res = await fetch(`/api/skills/${editingSkill.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingSkill),
+    })
+    if (!res.ok) return
+    const updated: Skill = await res.json()
+    setSkills(skills.map(s => s.id === updated.id ? updated : s))
+    setEditingSkill(null)
+  }
+
   const categories = ['all', ...Array.from(new Set(skills.map(s => s.category)))]
 
   const filtered = skills.filter(s => {
@@ -54,6 +74,47 @@ export default function SkillsPage() {
 
   return (
     <div className="space-y-6">
+      {/* Edit Modal */}
+      {editingSkill && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-surface-1 border border-surface-3 rounded-xl p-6 w-full max-w-lg space-y-4">
+            <h3 className="text-sm font-semibold text-white">Edit Skill</h3>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Name</label>
+                <input value={editingSkill.name} onChange={e => setEditingSkill({...editingSkill, name: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Category</label>
+                <select value={editingSkill.category} onChange={e => setEditingSkill({...editingSkill, category: e.target.value as Skill['category']})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50">
+                  {Object.keys(categoryConfig).map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Author</label>
+                <input value={editingSkill.author} onChange={e => setEditingSkill({...editingSkill, author: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Version</label>
+                <input value={editingSkill.version} onChange={e => setEditingSkill({...editingSkill, version: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs text-slate-400 mb-1 block">Description</label>
+              <textarea value={editingSkill.description} onChange={e => setEditingSkill({...editingSkill, description: e.target.value})} rows={2}
+                className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50 resize-none" />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={saveEdit} className="flex-1 py-2 bg-accent hover:bg-accent-hover text-white text-sm rounded-lg transition-colors">Save</button>
+              <button onClick={() => setEditingSkill(null)} className="flex-1 py-2 bg-surface-3 text-slate-400 text-sm rounded-lg hover:text-white transition-colors">Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-white">Skills</h1>
@@ -134,19 +195,19 @@ export default function SkillsPage() {
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-surface-3">
-                <code className="text-[10px] text-slate-600 font-mono truncate max-w-[70%]">
+                <code className="text-[10px] text-slate-600 font-mono truncate max-w-[60%]">
                   {skill.installCmd}
                 </code>
-                {skill.url && (
-                  <a
-                    href={skill.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[10px] text-accent-hover hover:underline"
-                  >
-                    Source ↗
-                  </a>
-                )}
+                <div className="flex items-center gap-2">
+                  {skill.url && (
+                    <a href={skill.url} target="_blank" rel="noopener noreferrer"
+                      className="text-[10px] text-accent-hover hover:underline">Source ↗</a>
+                  )}
+                  <button onClick={() => setEditingSkill({...skill})}
+                    className="text-[10px] px-2 py-0.5 bg-accent/10 text-accent-hover rounded hover:bg-accent/20 transition-colors">Edit</button>
+                  <button onClick={() => deleteSkill(skill.id)}
+                    className="text-[10px] px-2 py-0.5 bg-danger/10 text-danger rounded hover:bg-danger/20 transition-colors">Delete</button>
+                </div>
               </div>
             </div>
           )

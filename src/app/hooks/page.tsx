@@ -24,6 +24,7 @@ export default function HooksPage() {
   const [newHook, setNewHook] = useState({
     name: '', description: '', type: 'post-commit' as Hook['type'], trigger: '', action: ''
   })
+  const [editingHook, setEditingHook] = useState<Hook | null>(null)
 
   useEffect(() => {
     Promise.all([
@@ -48,8 +49,22 @@ export default function HooksPage() {
   }
 
   const deleteHook = async (id: string) => {
+    if (!confirm('Delete this hook?')) return
     setHooks(hooks.filter(h => h.id !== id))
     await fetch(`/api/hooks/${id}`, { method: 'DELETE' }).catch(() => {})
+  }
+
+  const saveEdit = async () => {
+    if (!editingHook) return
+    const res = await fetch(`/api/hooks/${editingHook.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingHook),
+    })
+    if (!res.ok) return
+    const updated: Hook = await res.json()
+    setHooks(hooks.map(h => h.id === updated.id ? updated : h))
+    setEditingHook(null)
   }
 
   const handleCreate = async () => {
@@ -68,6 +83,47 @@ export default function HooksPage() {
 
   return (
     <div className="space-y-6">
+      {/* Edit Modal */}
+      {editingHook && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-surface-1 border border-surface-3 rounded-xl p-6 w-full max-w-lg space-y-4">
+            <h3 className="text-sm font-semibold text-white">Edit Hook</h3>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Name</label>
+                <input value={editingHook.name} onChange={e => setEditingHook({...editingHook, name: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Type</label>
+                <select value={editingHook.type} onChange={e => setEditingHook({...editingHook, type: e.target.value as Hook['type']})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50">
+                  {Object.keys(typeConfig).map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Trigger</label>
+                <input value={editingHook.trigger} onChange={e => setEditingHook({...editingHook, trigger: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+              <div>
+                <label className="text-xs text-slate-400 mb-1 block">Action</label>
+                <input value={editingHook.action} onChange={e => setEditingHook({...editingHook, action: e.target.value})}
+                  className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs text-slate-400 mb-1 block">Description</label>
+              <input value={editingHook.description} onChange={e => setEditingHook({...editingHook, description: e.target.value})}
+                className="w-full bg-surface-2 border border-surface-4 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-accent/50" />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={saveEdit} className="flex-1 py-2 bg-accent hover:bg-accent-hover text-white text-sm rounded-lg transition-colors">Save</button>
+              <button onClick={() => setEditingHook(null)} className="flex-1 py-2 bg-surface-3 text-slate-400 text-sm rounded-lg hover:text-white transition-colors">Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-bold text-white">Hooks</h1>
@@ -225,12 +281,20 @@ export default function HooksPage() {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => deleteHook(hook.id)}
-                  className="px-2 py-1 text-[10px] bg-danger/10 text-danger rounded hover:bg-danger/20 transition-colors"
-                >
-                  Delete
-                </button>
+                <div className="flex gap-1">
+                  <button
+                    onClick={() => setEditingHook({...hook})}
+                    className="px-2 py-1 text-[10px] bg-accent/10 text-accent-hover rounded hover:bg-accent/20 transition-colors"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => deleteHook(hook.id)}
+                    className="px-2 py-1 text-[10px] bg-danger/10 text-danger rounded hover:bg-danger/20 transition-colors"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           )
