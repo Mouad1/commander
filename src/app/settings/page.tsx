@@ -15,6 +15,8 @@ export default function SettingsPage() {
     apiKeyAnthropic: '',
     apiKeyOpenai: '',
     apiKeyGoogle: '',
+    apiKeyCustom: '',
+    ollamaBaseUrl: 'http://localhost:11434',
     maxTokens: '8192',
     temperature: '0.3',
     wikiAutoIngest: 'true',
@@ -84,7 +86,9 @@ export default function SettingsPage() {
       fields: [
         { label: 'Anthropic API Key', type: 'password', value: settings.apiKeyAnthropic, placeholder: 'sk-ant-...', key: 'apiKeyAnthropic' },
         { label: 'OpenAI API Key', type: 'password', value: settings.apiKeyOpenai, placeholder: 'sk-...', key: 'apiKeyOpenai' },
-        { label: 'Google API Key', type: 'password', value: settings.apiKeyGoogle, placeholder: 'AIza...', key: 'apiKeyGoogle' },
+        { label: 'Google (Gemini) API Key', type: 'password', value: settings.apiKeyGoogle, placeholder: 'AIza...', key: 'apiKeyGoogle' },
+        { label: 'Custom / OpenRouter Key', type: 'password', value: settings.apiKeyCustom, placeholder: 'sk-or-...', key: 'apiKeyCustom' },
+        { label: 'Ollama Base URL', type: 'text', value: settings.ollamaBaseUrl, placeholder: 'http://localhost:11434', key: 'ollamaBaseUrl' },
       ],
     },
     {

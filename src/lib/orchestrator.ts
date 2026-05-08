@@ -21,9 +21,10 @@ import {
   appendMessage,
   createSuggestion, listSuggestions, resolveSuggestion, getSuggestion,
 } from './db'
+import { callLLM } from './llm'
 import { buildContextBundle, distilRunToKnowledge } from './context'
 import type {
-  Task, Team, TeamMember, Agent, WorkflowRun, AgentRole, Suggestion,
+  Task, Team, TeamMember, Agent, WorkflowRun, AgentRole, Suggestion, Skill,
 } from './types'
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -247,54 +248,86 @@ async function runStep(
   agent: Agent | null,
   prev: Suggestion[],
 ): Promise<StepResult> {
-  const apiKey = getSetting('apiKeyAnthropic')
-
-  // Find the latest revision feedback for this step (if any) so we can
-  // include the user's correction on a re-run.
+  // Find the latest revision feedback for this step (if any)
   const revisedHere = [...prev].reverse().find(
     s => s.stepIndex === run.currentStep && s.status === 'revised'
   )
 
-  if (!apiKey || !agent || agent.provider !== 'anthropic') {
+  if (!agent) {
     return simulatedStep(member, task, run, revisedHere)
   }
 
+  // Resolve provider + key
+  const provider = agent.provider as 'anthropic' | 'openai' | 'google' | 'local' | 'custom'
+  let apiKey = ''
+  switch (provider) {
+    case 'anthropic': apiKey = getSetting('apiKeyAnthropic') || ''; break
+    case 'openai':    apiKey = getSetting('apiKeyOpenai')    || ''; break
+    case 'google':    apiKey = getSetting('apiKeyGoogle')    || ''; break
+    case 'local':     apiKey = ''; break
+    case 'custom':    apiKey = getSetting('apiKeyCustom')   || ''; break
+  }
+
+  if (!apiKey && provider !== 'local') {
+    return simulatedStep(member, task, run, revisedHere)
+  }
+
+  // Build skill tools for this agent
+  const tools = buildSkillTools(agent)
+
+  const model = agent.model || getSetting('defaultModel') || 'claude-haiku-4-5'
+  const sys = systemPrompt(member.role)
+  const user = [
+    run.contextBundle,
+    '',
+    '— Shared scratchpad (previous agents work) —',
+    run.scratchpad || '(empty)',
+    '',
+    revisedHere ? `— Human revision request —\n${revisedHere.feedback ?? ''}\n` : '',
+    `Your role: ${member.role}. Produce your contribution now.`,
+    'Respond as: first line = a short title (max 12 words), then a blank line, then the body.',
+  ].filter(Boolean).join('\n')
+
   try {
-    const Anthropic = (await import('@anthropic-ai/sdk')).default
-    const client = new Anthropic({ apiKey })
-    const model  = agent.model || getSetting('defaultModel') || 'claude-haiku-4-5'
-
-    const sys = systemPrompt(member.role)
-    const user = [
-      run.contextBundle,
-      '',
-      '— Shared scratchpad (previous agents work) —',
-      run.scratchpad || '(empty)',
-      '',
-      revisedHere
-        ? `— Human revision request —\n${revisedHere.feedback ?? ''}\n`
-        : '',
-      `Your role: ${member.role}. Produce your contribution now.`,
-      'Respond as: first line = a short title (max 12 words), then a blank line, then the body.',
-    ].filter(Boolean).join('\n')
-
-    const res = await client.messages.create({
-      model, max_tokens: 1024, system: sys,
+    const resp = await callLLM({
+      provider, model, apiKey, system: sys,
       messages: [{ role: 'user', content: user }],
+      maxTokens: 1024,
+      temperature: parseFloat(getSetting('temperature') || '0.3'),
+      tools: tools.length > 0 ? tools : undefined,
     })
-    const text = res.content
-      .map(c => (c.type === 'text' ? c.text : ''))
-      .join('\n').trim()
+    const text = resp.content.trim()
     const [first, ...rest] = text.split('\n')
     const title = (first || `${member.role} output`).replace(/^#+\s*/, '').slice(0, 100)
     const body  = rest.join('\n').trim() || text
     return { title, content: body }
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
     return {
       title: `${member.role} (api error)`,
-      content: `LLM call failed: ${err.message}\nFalling back to simulated suggestion.`,
+      content: `LLM call failed (${provider}): ${msg}\nFalling back to simulated suggestion.`,
     }
   }
+}
+
+// ── Skill → LLM tool mapping ──────────────────────────────────────────────────
+
+function buildSkillTools(agent: Agent) {
+  if (!agent.skills?.length) return []
+  const allSkills = getAllEntities<Skill>('skills')
+  return allSkills
+    .filter(s => s.installed && agent.skills.includes(s.id))
+    .map(s => ({
+      name: s.name.toLowerCase().replace(/[^a-z0-9_]/g, '_'),
+      description: s.description || s.name,
+      parameters: {
+        type: 'object' as const,
+        properties: {
+          input: { type: 'string', description: 'Input for the skill' },
+        },
+        required: ['input'],
+      },
+    }))
 }
 
 function systemPrompt(role: AgentRole): string {
